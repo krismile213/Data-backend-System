@@ -760,6 +760,7 @@ export default function Review() {
                         <TableCell align="right">运输(天)</TableCell>
                         <TableCell align="right">目标(天)</TableCell>
                         <TableCell>判定</TableCell>
+                        <TableCell>日期核验</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -801,6 +802,22 @@ export default function Review() {
                               {s.judge}
                             </Typography>
                           </TableCell>
+                          <TableCell>
+                            {(s.dateFlag || s.arrRegistered) ? (
+                              <>
+                                <Typography variant="caption" sx={{ display: 'block', color: SEMANTIC.danger }}>
+                                  {s.arrRegistered
+                                    ? `⚠${s.dateFlag || '已登记'}·真实${s.arrRegistered}（原填${s.arrReported || '—'}）`
+                                    : `⚠${s.dateFlag}`}
+                                </Typography>
+                                {s.arrBy && (
+                                  <Typography variant="caption" sx={{ display: 'block', color: 'text.disabled' }}>
+                                    登记：{s.arrBy}
+                                  </Typography>
+                                )}
+                              </>
+                            ) : '—'}
+                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -808,6 +825,8 @@ export default function Review() {
                   <Typography variant="caption" color="text.secondary">
                     灰色 audit 行 = 这件货自己的发货/到货审批上报时间，仅作对照；运输(天) 与判定
                     仍按业务日期算。负数表示审批时间早于业务日期（业务日期填晚了）。
+                    「日期核验」标 ⚠ = 填报日期存疑（audit 倒挂/未来日期），只标注不改判定；
+                    有人工登记时显示真实到货日（覆盖填报值参与运输天数/判定），原填报值留作对照。
                   </Typography>
                 </>
               )}

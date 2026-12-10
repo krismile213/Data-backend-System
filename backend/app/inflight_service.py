@@ -195,6 +195,12 @@ def _shipment_tracking_rows(sku, model, shipments, today):
             "keep": ago,            # 已到货行 = 到货至今几天；在途行 = None
             "track": track,         # 追踪状态：在途 / 留观N/5天 / 已归档(到货N天)
             "archived": archived,   # 超留观窗：只降级文案，不删行
+            # 日期异常识别 + 人工登记（2026-12-10）：原填报/登记值/异常标记。
+            # 只做对照展示，不进 elapsed/track 的追踪判定（判定仍按生效 arr）。
+            "arrReported": _iso_date(it.get("arrReported")),
+            "arrRegistered": _iso_date(it.get("arrRegistered")),
+            "dateFlag": it.get("dateFlag") or "",
+            "dateIssue": it.get("dateIssue") or "",
         })
     rows.sort(key=_shipment_sort_key)
     return rows

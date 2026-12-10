@@ -1071,8 +1071,8 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
         ws_ship["A1"].font = TITLE_FONT
         _head_row(ws_ship, 3, ["SKU", "型号", "货件号", "发往地区", "运输方式",
                                "发货日期", "到货日期", "已运输(天)", "目标(天)",
-                               "状态"],
-                  widths=[14, 20, 20, 14, 11, 12, 12, 10, 9, 18])
+                               "状态", "日期核验"],
+                  widths=[14, 20, 20, 14, 11, 12, 12, 10, 9, 18, 40])
         r = 4
         for x in shipments:
             _put(ws_ship, r, 1, x.get("sku"))
@@ -1105,6 +1105,22 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
                 txt, color = (x.get("track") or "在途"), "1F4E79"
             c = _put(ws_ship, r, 10, txt, align=Alignment(horizontal="center"))
             c.font = Font(size=10, color=color)
+            # 日期核验（2026-12-10）：填报日期倒挂/未来 → 标存疑；有人工登记 → 标真实值。
+            # 只做标注，不进判定（判定仍按生效 arr）。
+            _flag = x.get("dateFlag") or ""
+            _rep = x.get("arrReported") or ""
+            _reg = x.get("arrRegistered") or ""
+            if _reg:
+                _verify = f"⚠{_flag}·已登记真实{_reg}(原填{_rep})" if _flag else f"人工登记真实{_reg}(原填{_rep})"
+            elif _flag:
+                _verify = f"⚠{_flag}({x.get('dateIssue') or ''})"
+            else:
+                _verify = "—"
+            c = _put(ws_ship, r, 11, _verify)
+            if _flag or _reg:
+                c.font = Font(size=10, color="C62828", bold=True)
+            else:
+                c.font = Font(size=10, color="9E9E9E")
             r += 1
 
         # ---- 未发货渠道占位行（2026-11-06 用户要求）----

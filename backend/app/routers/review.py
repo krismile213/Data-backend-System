@@ -25,7 +25,7 @@ review.py — 大流程复盘计算引擎（GET /api/review/*）
 """
 
 import threading
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, or_, select
@@ -42,6 +42,8 @@ from ..dual_track import node_diff as _dual_node_diff
 from ..dual_track import seg_audit_days as _dual_audit_span
 from ..dual_track import seg_gap as _dual_seg_gap
 from ..dual_track import ship_gap as _dual_ship_gap
+from ..shipment_arrival import date_issue as _date_issue
+from ..shipment_arrival import get_arrivals as _get_arrivals
 from ..models import ApprovalNode, Batch, PartDoc, ProductCatalog
 from ..product_rules import range_of
 from ..reporting import assessment_report as _assessment_xlsx
@@ -618,8 +620,11 @@ def _audit_action_time(doc, action):
     return hit_audit or hit_any or (None, "")
 
 
-def build_shipments(parts_docs, ruleset=None):
+def build_shipments(parts_docs, ruleset=None, arrivals=None):
     """Part5 发货 × Part8 到货按货件号配对（同货件号保留有业务时间的最新记录）。
+
+    arrivals：货件到货日期人工登记 {trk: {"arr": date,...}}；None = 自动读登记表
+    （`shipment_arrival.get_arrivals()`，带 mtime 指纹缓存）。传 {} 可显式关闭覆盖（测试用）。
     另：Part5 中只有发往渠道仓库、无货件号的记录 → 渠道未发货占位条目
     （货件号/发货/到货均留空，渠道仓保留，供货件明细/甘特/异常判定展示）。
 
@@ -629,6 +634,8 @@ def build_shipments(parts_docs, ruleset=None):
     ruleset：品类规则集（运输方式判定/目标天）；None = 手机膜默认。
     """
     rs = ruleset or rules_for(DEFAULT_CATEGORY)
+    if arrivals is None:
+        arrivals, _arr_warns = _get_arrivals()
     p5, p8 = {}, {}
     no_trk_hubs = []                       # 有渠道仓但无货件号（按首现顺序）
     hubs_with_trk = set()
@@ -659,13 +666,36 @@ def build_shipments(parts_docs, ruleset=None):
         mode, tgt = rs.transport_mode(hub)
         ship_au, ship_au_op = _audit_action_time(d5, "发货")
         arr_au, arr_au_op = _audit_action_time(d8, "到货通知")
+        arr_gap = _dual_ship_gap(arr, arr_au)
+        # 日期异常识别（2026-12-10）：audit 倒挂 / 未来日期 → 标"存疑"，**只对照不改判定**。
+        # 判定仍按系统轨填报值；真实值只来自人工登记（见下），不拿 audit 顶替系统日期。
+        flag, issue_reason = _date_issue(arr, arr_au, arr_gap)
+        # 人工登记真实到货日（2026-12-10）：命中货件号 → 用登记值覆盖 arr 参与
+        # 天数/判定/运输段/统计；原填报值留 arrReported 对照。这是改**系统轨数据**，
+        # 不是 audit 轨冒充判定 —— 真人核实后的真实业务日期，与 audit 上报无关。
+        reg = (arrivals or {}).get(trk)
+        arr_reported = arr
+        if reg is not None and reg.get("arr") is not None:
+            reg_arr = reg["arr"]
+            # 登记表给的是 date，原 arr 是 datetime（_dday 做 datetime 差）→ 归一化补零点
+            if isinstance(reg_arr, datetime):
+                arr = reg_arr
+            elif isinstance(reg_arr, date):
+                arr = datetime.combine(reg_arr, datetime.min.time())
+            else:
+                arr = _parse_dt(_clean(str(reg_arr)))
         items.append({"trk": trk, "hub": hub, "ship": sd, "arr": arr,
                       "days": _dday(sd, arr), "mode": mode, "target": tgt,
                       "cls": rs.ship_class(mode), "noShip": False,
                       "shipAudit": ship_au, "shipAuditOp": ship_au_op,
                       "arrAudit": arr_au, "arrAuditOp": arr_au_op,
                       "shipGap": _dual_ship_gap(sd, ship_au),
-                      "arrGap": _dual_ship_gap(arr, arr_au)})
+                      "arrGap": arr_gap,
+                      # 填报值/登记值/异常标注（对照用，不进判定）
+                      "arrReported": arr_reported,
+                      "arrRegistered": arr if (reg and reg.get("arr") is not None) else None,
+                      "arrBy": (reg or {}).get("by", ""),
+                      "dateFlag": flag, "dateIssue": issue_reason})
     for hub in no_trk_hubs:
         if hub in hubs_with_trk:
             continue                       # 该渠道已有正式货件，不重复列
@@ -675,7 +705,9 @@ def build_shipments(parts_docs, ruleset=None):
                       "cls": rs.ship_class(mode), "noShip": True,
                       "shipAudit": None, "shipAuditOp": "",
                       "arrAudit": None, "arrAuditOp": "",
-                      "shipGap": None, "arrGap": None})
+                      "shipGap": None, "arrGap": None,
+                      "arrReported": None, "arrRegistered": None,
+                      "arrBy": "", "dateFlag": "", "dateIssue": ""})
     items.sort(key=lambda x: (x["ship"] or datetime.max,
                               x["trk"] or "￿", x["hub"]))
     return items
@@ -1257,6 +1289,13 @@ def compute_review(category=None):
                            "arrAuditOp": it.get("arrAuditOp") or "",
                            "shipGap": it.get("shipGap"),
                            "arrGap": it.get("arrGap"),
+                           # 日期异常识别 + 人工登记覆盖（2026-12-10）：原填报值/登记值/
+                           # 登记人/异常标记，只做对照展示，不进判定
+                           "arrReported": _fmt(it.get("arrReported")),
+                           "arrRegistered": _fmt(it.get("arrRegistered")),
+                           "arrBy": it.get("arrBy") or "",
+                           "dateFlag": it.get("dateFlag") or "",
+                           "dateIssue": it.get("dateIssue") or "",
                            "noShip": it.get("noShip", False),
                            "stallDays": it.get("stallDays"),
                            "judge": (it.get("judge")
@@ -1398,7 +1437,7 @@ _cache_lock = threading.Lock()
 # 复盘 payload 结构版本。改了返回字段/语义就 +1。
 # 指纹只看数据与规则版本，改代码不改指纹 —— 若不加这个版本号，热更新后旧缓存
 # 会继续把**旧结构**端出去，新字段在页面上永远是空的（2026-11-06 踩过）。
-_PAYLOAD_VERSION = 3
+_PAYLOAD_VERSION = 4
 
 
 def _db_fingerprint(category=None):
