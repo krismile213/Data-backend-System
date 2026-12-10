@@ -392,21 +392,22 @@ def test_daily_report_sheets():
                      wb["异常上报清单"])
     # 2026-10-29 总表加图例行（A2）：表头 3→4、数据行 4→5
     assert ws1.cell(row=5, column=1).value == "G1"
-    assert ws1.cell(row=5, column=3).value == "超期"
-    # 第 8 列 = 距超时（负 → 「已超N天」人话，不再是裸数字）
-    assert ws1.cell(row=5, column=8).value == "已超2天"
-    assert "已超" in str(ws1.cell(row=5, column=8).value)
-    # 第 9 列 = 超期环节（2026-10-19）：写明"超的是哪一段"，与第 8 列各说各段，
+    # 2026-12-10：SKU 后插「开发类型/预计发布」两列 → 状态 3→5、距超时 8→10、超期环节 9→11
+    assert ws1.cell(row=5, column=5).value == "超期"
+    # 第 10 列 = 距超时（负 → 「已超N天」人话，不再是裸数字）
+    assert ws1.cell(row=5, column=10).value == "已超2天"
+    assert "已超" in str(ws1.cell(row=5, column=10).value)
+    # 第 11 列 = 超期环节（2026-10-19）：写明"超的是哪一段"，与第 10 列各说各段，
     # 消除「状态=超期」+「距超时=剩N天」同行的观感矛盾
-    assert ws1.cell(row=4, column=9).value == "超期环节"
-    assert ws1.cell(row=4, column=10).value == "预警段数"
-    assert ws1.cell(row=5, column=9).value == "当前·取数→签样 超2天"
+    assert ws1.cell(row=4, column=11).value == "超期环节"
+    assert ws1.cell(row=4, column=12).value == "预警段数"
+    assert ws1.cell(row=5, column=11).value == "当前·取数→签样 超2天"
     # G2：超的是已走过的那段 → 状态必须是「预警」（当前环节还剩 3 天），
     # 第 9 列用「已过·」标出来，信息不丢但不误标整行超期
     assert ws1.cell(row=6, column=1).value == "G2"
-    assert ws1.cell(row=6, column=3).value == "预警"
-    assert ws1.cell(row=6, column=8).value == "剩3天"
-    assert ws1.cell(row=6, column=9).value == "已过·签样→寄送 超2天"
+    assert ws1.cell(row=6, column=5).value == "预警"
+    assert ws1.cell(row=6, column=10).value == "剩3天"
+    assert ws1.cell(row=6, column=11).value == "已过·签样→寄送 超2天"
     # 甘特 sheet：空记录也要有占位（不抛异常）
     assert "甘特" in ws4.title
     # 上报清单：先当日新超期后持续超期，类型列可区分；

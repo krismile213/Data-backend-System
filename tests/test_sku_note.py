@@ -170,15 +170,16 @@ def test_daily_report_column_written():
     # 表头第 14 列 = 人工登记（2026-10-19 起第 9 列插入「超期环节」，整体右移一位），
     # 前 13 列（含第 13 列「责任人」）不动；
     # 2026-10-29 加图例行（A2）→ 表头 3→4、数据行 4→5
-    assert ws.cell(row=4, column=14).value == "人工登记"
-    assert ws.cell(row=4, column=13).value == "责任人"
+    # 2026-12-10：SKU 后插两列 → 责任人 13→15、人工登记 14→16
+    assert ws.cell(row=4, column=16).value == "人工登记"
+    assert ws.cell(row=4, column=15).value == "责任人"
     # 有备注的 SKU 填上，没备注的留空。
     # 2026-10-29 起：备注 ≠ 豁免 —— 能走到这张表里的 SKU 必然没被豁免
     # （豁免的 SKU 在 items 阶段就被剔除了），所以有备注一律加「⚠未豁免」，
     # 免得业务以为「写一句暂时不弄了」就生效（G591 连报 60 天的教训）。
-    assert ws.cell(row=5, column=14).value == "暂时不弄了 ⚠未豁免"
+    assert ws.cell(row=5, column=16).value == "暂时不弄了 ⚠未豁免"
     assert ws.cell(row=6, column=1).value == "G599"
-    assert ws.cell(row=6, column=14).value in (None, "")
+    assert ws.cell(row=6, column=16).value in (None, "")
 
 
 def test_daily_report_without_notes_backwards_compatible():
@@ -186,9 +187,9 @@ def test_daily_report_without_notes_backwards_compatible():
     content = _daily_xlsx(category="手机膜", computed_at="x", date_str="d",
                           items=_items(), alerts=_ALERTS, gantts=[])
     ws = _sheet1(content)
-    assert ws.cell(row=4, column=14).value == "人工登记"
+    assert ws.cell(row=4, column=16).value == "人工登记"
     for r in (5, 6):
-        assert ws.cell(row=r, column=14).value in (None, "")
+        assert ws.cell(row=r, column=16).value in (None, "")
     # 其它 sheet 不受影响（2026-11-06：+久悬单 / 按责任人·催办 → 固定 9 张）
     wb = load_workbook(io.BytesIO(content))
     assert wb.sheetnames == ["在研SKU状态总表", "超期明细", "久悬单",
