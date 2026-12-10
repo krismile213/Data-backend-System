@@ -890,3 +890,64 @@ def test_daily_report_adds_segment_duration_sheet():
     assert ws.cell(row=6, column=6).value == 70       # 原始 P90 照实展示
     assert ws.cell(row=6, column=13).value == 5       # 小样本 → 回退目标天
     assert ws.cell(row=6, column=14).value == "目标天"
+
+
+def test_transport_duration_stats_normalizes_ticket_counts():
+    """运输段按方式/地区归一化统计；在途行（无 t1）不产生样本。"""
+    def _seg(name, dept, days, target, judge, *, pending=False):
+        return {"seg": name, "dept": dept, "days": days, "target": target,
+                "judge": judge, "t0": "2026-01-01",
+                "t1": None if pending else "2026-01-31",
+                "displayOnly": pending}
+
+    details = {"A": {"segments": [
+        _seg("运输·空运(7票)", "运输", 20, 15, "✗超5天"),
+        _seg("运输·空运(3票)", "运输", 10, 15, "✓"),
+        _seg("运输·在途(2票)", "运输", None, None, "⏳在途", pending=True),
+        _seg("英国·运输", "4国", 9, 15, "✓"),
+    ]}, "B": {"segments": [
+        _seg("运输·空运(5票)", "运输", 30, 15, "✗超15天"),
+    ]}}
+    by_seg = {s["seg"]: s for s in svc.transport_duration_stats(details)}
+    assert set(by_seg) == {"运输·空运", "英国·运输"}
+    air = by_seg["运输·空运"]
+    assert air["dept"] == "运输" and air["sampleCount"] == 3
+    assert (air["avgActual"], air["medianActual"], air["p90Actual"]) == (
+        20.0, 20.0, 30.0)
+    assert air["overCount"] == 2 and air["onTimeRate"] == 33.3
+    assert air["avgOverDays"] == 10 and air["maxOverDays"] == 15
+    assert by_seg["英国·运输"]["sampleCount"] == 1
+
+
+def test_eta_stat_key_matches_ticketed_transport_segment():
+    """ETA 段名带票数（运输·空运(7票)）也要取到归一化后的历史 P90。"""
+    segs = [{"seg": "运输·空运(7票)", "from": "发货(最早)",
+             "to": "到货(最晚)", "state": svc.ST_PENDING, "target": 15}]
+    stats = {"运输·空运": {"sampleCount": 125, "p90Actual": 40}}
+    got = svc.estimate_finish_date(segs, today=TODAY, seg_stats=stats)
+    assert got == (TODAY + timedelta(days=40)).isoformat()
+
+
+def test_daily_report_stats_sheet_shows_transport_rows():
+    """统计 sheet 同时展示运输/4国段，且给出与 ETA 同源的取值。"""
+    from openpyxl import load_workbook
+
+    stats = [{"seg": "运输·空运", "dept": "运输", "sampleCount": 125,
+              "avgActual": 38.05, "medianActual": 30.0, "p90Actual": 72.0,
+              "maxActual": 98.0, "target": 15, "overCount": 80,
+              "onTimeRate": 36.0, "avgOverDays": 20.0, "maxOverDays": 83.0},
+             {"seg": "英国·运输", "dept": "4国", "sampleCount": 122,
+              "avgActual": 11.99, "medianActual": 10.0, "p90Actual": 23.0,
+              "maxActual": 35.0, "target": 15, "overCount": 30,
+              "onTimeRate": 75.4, "avgOverDays": 3.0, "maxOverDays": 20.0}]
+    wb = load_workbook(io.BytesIO(_daily_xlsx(
+        category="手机膜", computed_at="x", date_str="d",
+        items=[], alerts={"todayNewOverdue": [], "ongoingOverdue": [],
+                          "warnings": []}, gantts=[], seg_stats=stats)))
+    ws = wb["环节耗时统计"]
+    rows = {ws.cell(row=r, column=2).value: r
+            for r in range(5, ws.max_row + 1)}
+    assert rows["运输·空运"] == 5 and rows["英国·运输"] == 6
+    assert ws.cell(row=rows["运输·空运"], column=13).value == 72
+    assert ws.cell(row=rows["运输·空运"], column=14).value == "历史P90"
+    assert ws.cell(row=rows["英国·运输"], column=1).value == "4国"

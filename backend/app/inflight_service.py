@@ -251,13 +251,80 @@ ETA_STAT_FIELD = "p90Actual"
 ETA_MIN_SAMPLES = 3
 
 
+def _eta_stat_key(seg):
+    """运输段名带票数（运输·空运(7票)）→ 归一化到统计分组名。
+
+    票数是单 SKU 的展示信息，同一运输方式不同票数不能各自成一组，否则
+    P90 全被拆成 1~2 个样本。4国段名本来就是「英国·运输」，原样返回。
+    """
+    s = str(seg or "")
+    if s.startswith("运输·空运(") or s.startswith("运输·海运("):
+        return s.split("(", 1)[0]
+    return s
+
+
+def transport_duration_stats(details):
+    """复盘 skuDetails 的运输/4国段 → 与 segStats 同形状的统计行。
+
+    review 的 segStats 只收 assessed 段，运输段 assessed=False 被排除；
+    这里从**同一份** skuDetails 单算，口径照抄 review.compute 的 segStats
+    （样本/平均/中位数/P90/最大/目标/超期数/达标率/超期天数），不另造字段。
+    在途行（displayOnly / 无 t1）不参与 —— 那是进行中不是耗时样本。
+    """
+    from .seg_rules import G_ORDER as _G_ORDER
+
+    buckets = {}
+    for det in (details or {}).values():
+        for r in det.get("segments") or []:
+            if r.get("dept") not in ("运输", "4国") or r.get("displayOnly"):
+                continue
+            seg = _eta_stat_key(r.get("seg"))
+            if not (seg.startswith("运输·") or seg.endswith("·运输")):
+                continue
+            d = r.get("days")
+            if (not isinstance(d, (int, float))
+                    or r.get("t0") is None or r.get("t1") is None):
+                continue
+            b = buckets.setdefault((r.get("dept"), seg), {
+                "dept": r.get("dept"), "seg": seg, "actuals": [],
+                "overDays": [], "over": 0, "target": r.get("target")})
+            b["actuals"].append(float(d))
+            if str(r.get("judge") or "").startswith("✗"):
+                b["over"] += 1
+                t = r.get("target")
+                if isinstance(t, (int, float)):
+                    b["overDays"].append(float(d) - float(t))
+
+    out = []
+    for b in buckets.values():
+        a = sorted(b["actuals"])
+        n = len(a)
+        if not n:
+            continue
+        od = sorted(b["overDays"])
+        out.append({
+            "seg": b["seg"], "dept": b["dept"], "sampleCount": n,
+            "avgActual": round(sum(a) / n, 2),
+            "medianActual": round(a[n // 2], 2),
+            "p90Actual": round(a[min(n - 1, int(n * 0.9))], 2),
+            "maxActual": a[-1],
+            "target": b["target"],
+            "overCount": b["over"],
+            "onTimeRate": round(100 * (n - b["over"]) / n, 1),
+            "avgOverDays": round(sum(od) / len(od), 1) if od else 0,
+            "maxOverDays": round(od[-1], 1) if od else 0,
+        })
+    out.sort(key=lambda x: (_G_ORDER.get(x["dept"], 9), x["seg"]))
+    return out
+
+
 def _eta_basis(x, seg_stats=None):
     """单段耗时基准（天）与来源：历史 P90 优先，回退目标天。
 
     seg_stats 是复盘 segStats 按环节名做的索引（compute_inflight 传入）。
     壳品类存在 -32 天的脏段：负值/小样本直接剔除，不拿去推未来日期。
     """
-    st = (seg_stats or {}).get(x.get("seg")) or {}
+    st = (seg_stats or {}).get(_eta_stat_key(x.get("seg"))) or {}
     n = st.get("sampleCount") or 0
     v = st.get(ETA_STAT_FIELD)
     if n >= ETA_MIN_SAMPLES and isinstance(v, (int, float)):
@@ -590,8 +657,11 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
     details = review_data["skuDetails"]
     # 历史耗时（2026-12-10）：直接复用复盘算好的 segStats，不在事中侧重算 ——
     # 平均/中位数/P90 的唯一真源在 review.compute()；这里只按环节名建索引供 ETA 用。
-    seg_stats = review_data.get("segStats") or []
-    eta_stats = {s.get("seg"): s for s in seg_stats
+    seg_stats = list(review_data.get("segStats") or [])
+    # 运输/4国（2026-12-10 用户追加）：review 的 segStats 只含考核段，
+    # 运输段 assessed=False 不进；这里从同一份 skuDetails 单算，按方式归一化合并票数。
+    seg_stats.extend(transport_duration_stats(details))
+    eta_stats = {_eta_stat_key(s.get("seg")): s for s in seg_stats
                  if isinstance(s, dict) and s.get("seg")}
     by_sku = _load_all(rs.key)
     today = date.today()

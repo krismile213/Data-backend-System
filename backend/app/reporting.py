@@ -1355,7 +1355,8 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
     # 平均/中位数/P90 原样照抄；负值段（补录倒挂）也照实展示，但不拿去推未来日期。
     # 预估取值/来源直接调 inflight_service._eta_basis —— 与 ETA 列同一实现。
     if seg_stats:
-        from .inflight_service import ETA_MIN_SAMPLES, _eta_basis
+        from .inflight_service import (ETA_MIN_SAMPLES, _eta_basis,
+                                       _eta_stat_key)
 
         ws_st = wb.create_sheet("环节耗时统计")
         ws_st["A1"] = ("环节耗时统计 · 历史实测（复盘 segStats）——"
@@ -1364,7 +1365,9 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
         ws_st["A2"] = (
             f"数据源：复盘当前批次的全部考核段（有实际起终时间的样本）；"
             f"取值规则：样本 ≥{ETA_MIN_SAMPLES} 且 P90 ≥0 → 用 P90，否则用目标天。"
-            "平均/中位数只作参考，不进预估；负数段（补录倒挂）照实展示但不用于推未来日期。")
+            "平均/中位数只作参考，不进预估；负数段（补录倒挂）照实展示但不用于推未来日期。"
+            "含运输/空海与4国实测：段名按运输方式归一化（票数仅为单 SKU 展示，不参与分组）；"
+            "在途未到货行不产生耗时样本。")
         ws_st["A2"].font = Font(size=9, color="616161")
         ws_st.merge_cells(start_row=2, start_column=1, end_row=2, end_column=14)
         _head_row(ws_st, 4, ["部门", "环节", "样本数", "平均(天)", "中位数(天)",
@@ -1373,7 +1376,7 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
                              "预估取值(天)", "取值来源"],
                   widths=[10, 24, 9, 11, 12, 10, 10, 10, 9, 11, 12, 12, 13, 11])
         ws_st.freeze_panes = "A5"
-        _st_map = {s.get("seg"): s for s in (seg_stats or [])
+        _st_map = {_eta_stat_key(s.get("seg")): s for s in (seg_stats or [])
                    if isinstance(s, dict) and s.get("seg")}
         _st_rows = (seg_stats if isinstance(seg_stats, (list, tuple))
                     else list(seg_stats.values()))
