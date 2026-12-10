@@ -244,6 +244,78 @@ def _seg_public(row, st):
     }
 
 
+def estimate_finish_date(segs_out, today=None):
+    """全链路关键路径预估完成日（2026-12-10 用户口径）。
+
+    口径：剩余未完成的流程段按各自目标天估算，并行段在汇合节点取最晚、
+    串行段累加；已完成段用真实终点 t1 作为前置完成时刻。
+    结果 = 从 today 出发走完关键路径的日期，返回 'YYYY-MM-DD'；
+    无可推算段（或只剩无目标段）返回 None。
+
+    ⚠️ 只按**目标天**做计划值推算，不是按历史实际速度外推 —— 表里已有的
+    「距超时」是考核线，本列回答「照目标走大概哪天全跑完」，两者不互相替代。
+    """
+    from datetime import timedelta
+    today = today or date.today()
+    # 剔除：留空段(gap)、在途展示行(displayOnly)、被依赖修正摘除的段(skipNote)
+    segs = [x for x in (segs_out or [])
+            if not x.get("gap") and not x.get("displayOnly")
+            and not x.get("skipNote")]
+    if not segs:
+        return None
+
+    def _parse(v):
+        if not v:
+            return None
+        try:
+            return date.fromisoformat(str(v)[:10])
+        except (ValueError, TypeError):
+            return None
+
+    # 节点完成时刻：迭代松弛（段数少、无环，len+1 轮必收敛）
+    node_fin = {}
+    for _ in range(len(segs) + 1):
+        changed = False
+        for x in segs:
+            frm, to = x.get("from"), x.get("to")
+            if not frm or not to:
+                continue
+            if x.get("state") == ST_DONE:
+                # 已完成：真实终点（缺则按今天，不倒推）
+                fin = _parse(x.get("t1")) or today
+            else:
+                target = x.get("target")
+                if target is None:
+                    # 未设目标段（免检金牌）：不给假日期，按 0 天顺延
+                    rem = 0.0
+                elif x.get("state") == ST_PENDING:
+                    rem = float(target)
+                else:
+                    elapsed = x.get("elapsed") or 0
+                    rem = max(0.0, float(target) - float(elapsed))
+                start = max(today, node_fin.get(frm, today))
+                fin = start + timedelta(days=rem)
+            if to not in node_fin or fin > node_fin[to]:
+                node_fin[to] = fin
+                changed = True
+        if not changed:
+            break
+
+    # 终点节点 = 只作为 to 出现、从不作为 from 出现的节点
+    frms = {x.get("from") for x in segs}
+    ends = [x.get("to") for x in segs
+            if x.get("to") and x.get("to") not in frms]
+    if not ends:
+        return None
+    final = max((node_fin[e] for e in ends if e in node_fin), default=None)
+    if final is None:
+        return None
+    # 已完成段的真实 t1 可能落在过去；在研 SKU 的预估完成日不早于今天
+    # （G566 全段已完成时曾算出 12-02 < 今天 12-10，误导）。
+    final = max(final, today)
+    return final.isoformat()
+
+
 def _iso_date(v):
     """datetime/date → 'YYYY-MM-DD'；字符串原样；None/'' → None。
 
@@ -801,6 +873,9 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
             # 空值（未填）同样要标，不能默默当"常规"处理。
             "devType": p1_dev_type,
             "launchDate": p1_launch,
+            # 预估完成日（2026-12-10）：全链路关键路径，剩余段按目标天推算；
+            # 并行取最大、串行累加，生成日 + 剩余天数。与「距超时」互补不互替。
+            "etaDate": estimate_finish_date(segs_out, today=today),
         })
         inflight_details[sku] = _build_detail(
             sku, info, detail=detail, segs_out=segs_out, nodes_iso=nodes_iso,

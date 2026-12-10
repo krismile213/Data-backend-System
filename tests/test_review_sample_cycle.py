@@ -204,12 +204,12 @@ def test_daily_report_appends_sample_cycle_columns():
                  "days": 10, "ok": True, "missing": [], "recordedMissing": []}})
     ws = wb["在研SKU状态总表"]
     # 2026-12-10：SKU 后插两列 → 样机流转 4 列从 16..19 右移到 18..21
-    heads = [ws.cell(row=4, column=c).value for c in range(18, 22)]
+    heads = [ws.cell(row=4, column=c).value for c in range(19, 23)]
     assert heads == ["签样(系统)", "拍摄交付(系统)", "样机流转(天)", "流转判定"]
-    assert ws.cell(row=5, column=18).value == "2026-10-12"
-    assert ws.cell(row=5, column=19).value == "2026-10-22"
-    assert ws.cell(row=5, column=20).value == "10天"
-    assert ws.cell(row=5, column=21).value == "✓合格"
+    assert ws.cell(row=5, column=19).value == "2026-10-12"
+    assert ws.cell(row=5, column=20).value == "2026-10-22"
+    assert ws.cell(row=5, column=21).value == "10天"
+    assert ws.cell(row=5, column=22).value == "✓合格"
     # 甘特图列数/结构不受影响：仍只有「部门 + 每段一列」那套，没有被塞进样机列
     assert "在研SKU甘特图" in wb.sheetnames
 
@@ -217,8 +217,8 @@ def test_daily_report_appends_sample_cycle_columns():
 def test_daily_report_without_sample_cycles_keeps_old_width():
     """不传 sample_cycles → 表宽 17 列（2026-12-10 +2，老调用方行为不变）。"""
     ws = _report_blob()["在研SKU状态总表"]
-    assert ws.cell(row=4, column=17).value == "素材"
-    assert ws.cell(row=4, column=18).value is None
+    assert ws.cell(row=4, column=18).value == "素材"
+    assert ws.cell(row=4, column=19).value is None
 
 
 def test_daily_report_leaves_dates_blank_when_not_delivered():
@@ -229,7 +229,7 @@ def test_daily_report_leaves_dates_blank_when_not_delivered():
                  "days": None, "ok": None, "missing": ["拍摄交付"],
                  "recordedMissing": []}})
     ws = wb["在研SKU状态总表"]
-    assert ws.cell(row=5, column=18).value == "2026-10-28"
-    assert not ws.cell(row=5, column=19).value, "拍摄交付没有系统日期就该留空"
-    assert not ws.cell(row=5, column=20).value, "间隔算不出来就留空"
-    assert ws.cell(row=5, column=21).value == "未交付"
+    assert ws.cell(row=5, column=19).value == "2026-10-28"
+    assert not ws.cell(row=5, column=20).value, "拍摄交付没有系统日期就该留空"
+    assert not ws.cell(row=5, column=21).value, "间隔算不出来就留空"
+    assert ws.cell(row=5, column=22).value == "未交付"

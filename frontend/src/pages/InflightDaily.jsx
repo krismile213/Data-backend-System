@@ -771,16 +771,17 @@ export default function InflightDaily() {
                     <TableCell sx={{ width: '6%' }}>SKU</TableCell>
                     <TableCell sx={{ width: '9%' }}>开发类型</TableCell>
                     <TableCell sx={{ width: '8%' }}>预计发布</TableCell>
-                    <TableCell sx={{ width: '12%' }}>机型</TableCell>
-                    <TableCell sx={{ width: '11%' }}>当前停留环节</TableCell>
-                    <TableCell sx={{ width: '5%' }}>部门</TableCell>
+                    <TableCell sx={{ width: '10%' }}>机型</TableCell>
+                    <TableCell sx={{ width: '10%' }}>当前停留环节</TableCell>
+                    <TableCell sx={{ width: '4%' }}>部门</TableCell>
                     <TableCell sx={{ width: '6%' }} align="right">已停留</TableCell>
                     <TableCell sx={{ width: '7%' }}>距超时</TableCell>
+                    <TableCell sx={{ width: '8%' }}>预估完成</TableCell>
                     <TableCell sx={{ width: '8%' }}>预警段</TableCell>
                     <TableCell sx={{ width: '6%' }}>状态</TableCell>
-                    <TableCell sx={{ width: '10%' }}>运输</TableCell>
-                    <TableCell sx={{ width: '5%' }}>多轮</TableCell>
-                    <TableCell sx={{ width: '7%' }}>负责人</TableCell>
+                    <TableCell sx={{ width: '8%' }}>运输</TableCell>
+                    <TableCell sx={{ width: '4%' }}>多轮</TableCell>
+                    <TableCell sx={{ width: '6%' }}>负责人</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -820,6 +821,11 @@ export default function InflightDaily() {
                                 </Box>
                               : `剩${Math.round(it.stayDaysLeft)}天`))}
                       </TableCell>
+                      {/* 预估完成（2026-12-10）：后端全链路关键路径推算，
+                          与 Excel 总表同口径；推不出写「—」 */}
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {it.etaDate || '—'}
+                      </TableCell>
                       <TableCell>{(it.warnSegs || []).join('、') || '—'}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>
                         <StateChip state={it.status} />
@@ -833,7 +839,7 @@ export default function InflightDaily() {
                   ))}
                   {!filtered.length && (
                     <TableRow>
-                      <TableCell colSpan={13}>
+                      <TableCell colSpan={14}>
                         {items.length
                           ? '当前筛选无匹配 SKU（可从上方清空条件）'
                           : '当前没有在研 SKU'}

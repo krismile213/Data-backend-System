@@ -656,7 +656,7 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
     # 表宽仍是 15 列，行为与本功能上线前完全一致（老调用方/老测试不受影响）。
     _SC = sample_cycles or {}
     # 2026-12-10：SKU 后新增「开发类型」「预计发布」两列 → 基础 15→17、含样机流转 19→21
-    _NCOL = 21 if _SC else 17
+    _NCOL = 22 if _SC else 18
 
     # ---- Sheet1 在研 SKU 状态总表 ----
     ws1 = wb.active
@@ -689,9 +689,10 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
     ws1.merge_cells(start_row=_legend_row, start_column=1,
                     end_row=_legend_row, end_column=_NCOL)
     _hdr = ["SKU", "开发类型", "预计发布", "型号", "状态", "当前停留环节",
-            "部门", "已停留(天)", "目标(天)", "距超时(天)", "超期环节",
-            "预警段数", "多轮提交", "核心原因", "责任人", "人工登记", "素材"]
-    _w = [14, 14, 13, 18, 10, 22, 8, 10, 9, 11, 26, 9, 10, 26, 12, 20, 10]
+            "部门", "已停留(天)", "目标(天)", "距超时(天)", "预估完成",
+            "超期环节", "预警段数", "多轮提交", "核心原因", "责任人",
+            "人工登记", "素材"]
+    _w = [14, 14, 13, 18, 10, 22, 8, 10, 9, 11, 12, 26, 9, 10, 26, 12, 20, 10]
     if _SC:
         _hdr += ["签样(系统)", "拍摄交付(系统)", "样机流转(天)", "流转判定"]
         _w += [13, 15, 12, 14]
@@ -758,6 +759,11 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
         c = _put(ws1, r, 10, dl_txt, align=Alignment(horizontal="center"),
                  fill=_row_fill)
         c.font = Font(size=10, bold=dl_bold, color=dl_color)
+        # 预估完成（2026-12-10）：全链路关键路径推算的计划完成日，
+        # 格式 YYYY-MM-DD；推不出显式写「—」，不伪装成今天。
+        _put(ws1, r, 11, it.get("etaDate") or "—", fill=_row_fill,
+             align=Alignment(horizontal="center"),
+             font=Font(size=10, color="616161" if not it.get("etaDate") else "1565C0"))
         # 超期环节（2026-10-19 二次修正）：状态列只认当前停留环节，本列仍统计
         # **全部**超期段。加「当前·/已过·」前缀，一眼看出超的是现在卡的这段、
         # 还是已经走过的那段（G599：当前·采购→首次上架 / 已过·签样→寄送）。
@@ -769,17 +775,17 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
             _ov.append(f"{_tag}{_o.get('seg') or '—'} "
                        + (f"超{_od:g}天" if isinstance(_od, (int, float))
                           else "超期"))
-        c = _put(ws1, r, 11, "；".join(_ov) if _ov else "—", fill=_row_fill)
+        c = _put(ws1, r, 12, "；".join(_ov) if _ov else "—", fill=_row_fill)
         if _ov:
             # 当前环节超期=红（要立刻催）；只有历史段超期=橙（记录/追责用）
             c.font = Font(size=10, color="C62828" if _cur_over else "EF6C00")
-        _put(ws1, r, 12, len(it.get("warnSegs") or []), fill=_row_fill,
+        _put(ws1, r, 13, len(it.get("warnSegs") or []), fill=_row_fill,
              align=Alignment(horizontal="center"))
-        _put(ws1, r, 13, "⚠ 是" if it.get("multiRound") else "—", fill=_row_fill)
+        _put(ws1, r, 14, "⚠ 是" if it.get("multiRound") else "—", fill=_row_fill)
         rc = it.get("rootCause") or {}
-        _put(ws1, r, 14, (f"{rc.get('type')}({rc.get('seg')})"
+        _put(ws1, r, 15, (f"{rc.get('type')}({rc.get('seg')})"
                           if rc.get("type") else "—"), fill=_row_fill)
-        _put(ws1, r, 15, it.get("owner") or "⚠未配置",
+        _put(ws1, r, 16, it.get("owner") or "⚠未配置",
              font=Font(size=10, bold=not it.get("owner"),
                        color="C62828" if not it.get("owner") else "000000"),
              fill=_row_fill)
@@ -790,14 +796,14 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
         # 别再让业务以为"写一句暂时不弄了"就生效（G591 连报 60 天的教训）。
         _note = (notes or {}).get(it.get("sku") or "")
         if _note:
-            c = _put(ws1, r, 16, f"{_note} ⚠未豁免", fill=_row_fill)
+            c = _put(ws1, r, 17, f"{_note} ⚠未豁免", fill=_row_fill)
             c.font = Font(size=10, bold=True, color="C62828")
         # 素材（2026-11-05）：通用 = Part6 免寄送拍摄(15天)+素材加工(3天)。
         # 只作标注，**不改段规则/不参与状态判定** —— 事中口径本轮不动。
         # 「—」= Part6 单据还没建，拍摄列无处可填，暂判不出（默认按需拍摄）。
         _mat = "通用" if it.get("genericMaterial") else (
             "—" if (it.get("genericBasis") or "") == _BASIS_UNKNOWN else "需拍摄")
-        c = _put(ws1, r, 17, _mat, align=Alignment(horizontal="center"),
+        c = _put(ws1, r, 18, _mat, align=Alignment(horizontal="center"),
                  fill=_row_fill)
         if _mat == "通用":
             c.font = Font(size=10, bold=True, color="2E7D32")
@@ -809,23 +815,23 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
             _cyc = _SC.get(it.get("sku")) or {}
             _lb = _sc_label(_cyc) if _cyc else {"days": "—", "judge": "—",
                                                 "tone": "muted", "note": ""}
-            _put(ws1, r, 18, _cyc.get("start") or "", fill=_row_fill,
+            _put(ws1, r, 19, _cyc.get("start") or "", fill=_row_fill,
                  font=Font(size=10, color="616161")
                  if not _cyc.get("start") else None,
                  align=Alignment(horizontal="center"))
-            _put(ws1, r, 19, _cyc.get("end") or "", fill=_row_fill,
+            _put(ws1, r, 20, _cyc.get("end") or "", fill=_row_fill,
                  font=Font(size=10, color="616161")
                  if not _cyc.get("end") else None,
                  align=Alignment(horizontal="center"))
             # 天数算不出来就写**空**（不是「—」）：用户口径「实际没有就写空」，
             # 空格在这一列里就代表「还起算不了」，比符号更不容易被误读成 0。
             _sc_days = "" if _lb["days"] in ("—", "-", None) else _lb["days"]
-            _put(ws1, r, 20, _sc_days, fill=_row_fill,
+            _put(ws1, r, 21, _sc_days, fill=_row_fill,
                  font=Font(size=10, bold=_lb["tone"] == "bad",
                            color={"ok": "2E7D32", "bad": "C62828",
                                   "muted": "9E9E9E"}[_lb["tone"]]),
                  align=Alignment(horizontal="center"))
-            _put(ws1, r, 21, _lb["judge"], fill=_row_fill,
+            _put(ws1, r, 22, _lb["judge"], fill=_row_fill,
                  font=Font(size=10, bold=_lb["tone"] != "muted",
                            color={"ok": "2E7D32", "bad": "C62828",
                                   "muted": "9E9E9E"}[_lb["tone"]]),
