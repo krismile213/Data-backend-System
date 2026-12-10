@@ -142,6 +142,28 @@ function TransportCell({ it }) {
   return '—';
 }
 
+/**
+ * 开发类型标注（与甘特图 reporting.DEV_STYLE 同口径，2026-12-10）：
+ * Part1 原始行的「开发类型」。提前开发窗口更短，必须一眼看出 —— 橙底⚡高亮；
+ * 常规灰字；空值显式写「未填」，绝不默默当常规处理（否则排期判断会错）。
+ * 手机壳取值是「常规手机壳开发 / IP手机壳开发」，按关键字判，文案保留原值。
+ */
+function DevTypeCell({ devType }) {
+  const v = (devType || '').trim();
+  if (!v) {
+    return <Box component="span" sx={{ fontSize: 12, color: SEMANTIC.muted }}>未填</Box>;
+  }
+  const isEarly = v.includes('提前');
+  if (isEarly) {
+    return (
+      <Chip size="small" label={`⚡ ${v}`}
+        sx={{ bgcolor: SEMANTIC.warningBg, color: SEMANTIC.warningDeep,
+              border: `1px solid ${SEMANTIC.warning}`, height: 22 }} />
+    );
+  }
+  return <Box component="span" sx={{ fontSize: 12, color: SEMANTIC.neutral }}>{v}</Box>;
+}
+
 function SkuDialog({ sku, onClose }) {
   const { data: det, loading, error } = useApi(
     () => fetchInflightSku(sku), [sku], { enabled: !!sku });
@@ -746,16 +768,18 @@ export default function InflightDaily() {
               <Table size="small" sx={{ tableLayout: 'fixed' }}>
                 <TableHead>
                   <TableRow>
-                    <TableCell sx={{ width: '7%' }}>SKU</TableCell>
-                    <TableCell sx={{ width: '15%' }}>机型</TableCell>
-                    <TableCell sx={{ width: '14%' }}>当前停留环节</TableCell>
-                    <TableCell sx={{ width: '6%' }}>部门</TableCell>
-                    <TableCell sx={{ width: '7%' }} align="right">已停留</TableCell>
-                    <TableCell sx={{ width: '9%' }}>距超时</TableCell>
-                    <TableCell sx={{ width: '10%' }}>预警段</TableCell>
-                    <TableCell sx={{ width: '7%' }}>状态</TableCell>
-                    <TableCell sx={{ width: '12%' }}>运输</TableCell>
-                    <TableCell sx={{ width: '6%' }}>多轮</TableCell>
+                    <TableCell sx={{ width: '6%' }}>SKU</TableCell>
+                    <TableCell sx={{ width: '9%' }}>开发类型</TableCell>
+                    <TableCell sx={{ width: '8%' }}>预计发布</TableCell>
+                    <TableCell sx={{ width: '12%' }}>机型</TableCell>
+                    <TableCell sx={{ width: '11%' }}>当前停留环节</TableCell>
+                    <TableCell sx={{ width: '5%' }}>部门</TableCell>
+                    <TableCell sx={{ width: '6%' }} align="right">已停留</TableCell>
+                    <TableCell sx={{ width: '7%' }}>距超时</TableCell>
+                    <TableCell sx={{ width: '8%' }}>预警段</TableCell>
+                    <TableCell sx={{ width: '6%' }}>状态</TableCell>
+                    <TableCell sx={{ width: '10%' }}>运输</TableCell>
+                    <TableCell sx={{ width: '5%' }}>多轮</TableCell>
                     <TableCell sx={{ width: '7%' }}>负责人</TableCell>
                   </TableRow>
                 </TableHead>
@@ -765,6 +789,12 @@ export default function InflightDaily() {
                       onClick={() => setSelSku(it.sku)}>
                       <TableCell sx={{ whiteSpace: 'nowrap', fontWeight: 600 }}>
                         {it.sku}
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        <DevTypeCell devType={it.devType} />
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                        {it.launchDate || (it.launchDate === null ? '—' : '未填')}
                       </TableCell>
                       <TableCell>{it.model || '—'}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{it.staySeg || '—'}</TableCell>
@@ -803,7 +833,7 @@ export default function InflightDaily() {
                   ))}
                   {!filtered.length && (
                     <TableRow>
-                      <TableCell colSpan={11}>
+                      <TableCell colSpan={13}>
                         {items.length
                           ? '当前筛选无匹配 SKU（可从上方清空条件）'
                           : '当前没有在研 SKU'}
