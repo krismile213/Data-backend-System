@@ -1590,4 +1590,13 @@ analysis.detect_anomalies(l4_target=)      routers/review 段目标天 / 超时�
   真实数据探针：`closure='none'` 的在研 SKU 一律不再出现「已闭环」（G591/G599/G600/G601 → 「—」，
   G538 `closed` 仍显徽标，G597 显未发货）；变异测试（写回旧 `transportExempt→closed`）必红。
 
+---
+
+## 经营大盘入口（2026-11-26，M0 唯一改动）
+
+侧边栏在既有 20 个导航项之后新增一个**导航链接**「经营大盘」，新标签页打开
+`http://127.0.0.1:5180`。它不进 `NAV_ITEMS` / `PAGE_KEYS` / `PAGES`，不占 `?page=` 键，
+因此页面数仍为 20，AI 助手的页面标签与 URL 解析均不受影响。大盘是独立项目
+`Seller-Admin-Dashboard`（后端 8100 / 前端 5180 / 独立 SQLite），不启动时该链接打不开属预期。
+
 

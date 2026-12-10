@@ -64,6 +64,7 @@ const Assessment = lazy(() => import('./pages/Assessment.jsx'));
 const Deltas = lazy(() => import('./pages/Deltas.jsx'));
 
 const DRAWER_WIDTH = 220;
+const OPS_DASHBOARD_URL = 'http://127.0.0.1:5180';
 
 const NAV_ITEMS = [
   { key: 'dashboard', label: '时效看板', icon: <DashboardIcon /> },
@@ -290,6 +291,18 @@ export default function App() {
               <ListItemText primary={item.label} />
             </ListItemButton>
           ))}
+        </List>
+        <Divider />
+        <List>
+          <ListItemButton
+            component="a"
+            href={OPS_DASHBOARD_URL}
+            target="_blank"
+            rel="noopener"
+          >
+            <ListItemIcon><InsightsIcon /></ListItemIcon>
+            <ListItemText primary="经营大盘" />
+          </ListItemButton>
         </List>
         <Divider />
         <Box sx={{ p: 2 }}>
