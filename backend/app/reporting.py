@@ -1071,8 +1071,8 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
         ws_ship["A1"].font = TITLE_FONT
         _head_row(ws_ship, 3, ["SKU", "型号", "货件号", "发往地区", "运输方式",
                                "发货日期", "到货日期", "已运输(天)", "目标(天)",
-                               "状态", "日期核验"],
-                  widths=[14, 20, 20, 14, 11, 12, 12, 10, 9, 18, 40])
+                               "状态", "日期核验", "发货审批(audit)", "到货审批(audit)"],
+                  widths=[14, 20, 20, 14, 11, 12, 12, 10, 9, 18, 40, 22, 22])
         r = 4
         for x in shipments:
             _put(ws_ship, r, 1, x.get("sku"))
@@ -1121,6 +1121,14 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
                 c.font = Font(size=10, color="C62828", bold=True)
             else:
                 c.font = Font(size=10, color="9E9E9E")
+            # 发货/到货审批时间(audit 轨，2026-12-10)：只作对照展示，不进判定。
+            # 灰字区别于业务列；倒挂票的 audit 早于填报，正好在此列与「日期核验」对读。
+            c = _put(ws_ship, r, 12, x.get("shipAudit") or "—",
+                     align=Alignment(horizontal="center"))
+            c.font = Font(size=10, color="757575")
+            c = _put(ws_ship, r, 13, x.get("arrAudit") or "—",
+                     align=Alignment(horizontal="center"))
+            c.font = Font(size=10, color="757575")
             r += 1
 
         # ---- 未发货渠道占位行（2026-11-06 用户要求）----
@@ -1159,6 +1167,9 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
                          align=Alignment(horizontal="center"))
                 c.font = Font(size=10, color="9E9E9E" if _muted else "C62828",
                               bold=not _muted)
+                for _c in range(11, 14):
+                    _put(ws_ship, r, _c, "—",
+                         align=Alignment(horizontal="center"))
                 r += 1
 
     # ---- Sheet8 本月已消化超期（2026-10-29 修复"完成即蒸发"）----

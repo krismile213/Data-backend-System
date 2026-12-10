@@ -158,6 +158,21 @@ def _shipment_sort_key(r):
     return (1, sku, r["keep"] or 0, r["trk"])
 
 
+def _audit_cell(dt, op):
+    """审批时间 + 经办人 → 单格展示串（audit 轨，只对照不判定）。
+
+    audit 一律带时分秒、不取整（与双轨模块口径一致），故显示到分钟；
+    缺时间 → "—"，有时间无经办人 → 只显示时间。转字符串，datetime 不外泄。
+    """
+    if dt is None or dt == "":
+        return "—"
+    if isinstance(dt, (datetime, date)):
+        s = dt.strftime("%Y-%m-%d %H:%M")
+    else:
+        s = str(dt)
+    return f"{s} {op}" if op else s
+
+
 def _shipment_tracking_rows(sku, model, shipments, today):
     """在研 SKU 的货件行 → 事中日报「货件运输」sheet 数据源（纯函数）。
 
@@ -201,6 +216,10 @@ def _shipment_tracking_rows(sku, model, shipments, today):
             "arrRegistered": _iso_date(it.get("arrRegistered")),
             "dateFlag": it.get("dateFlag") or "",
             "dateIssue": it.get("dateIssue") or "",
+            # 发货/到货审批时间（audit 轨，2026-12-10）：只作对照展示，不进判定。
+            # 时间含时分（audit 不取整），人员取审批动作经办人。
+            "shipAudit": _audit_cell(it.get("shipAudit"), it.get("shipAuditOp")),
+            "arrAudit": _audit_cell(it.get("arrAudit"), it.get("arrAuditOp")),
         })
     rows.sort(key=_shipment_sort_key)
     return rows

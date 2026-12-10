@@ -265,3 +265,50 @@ def test_transport_aggregates_include_archived(monkeypatch):
     assert hub["total"] == 3 and hub["arrived"] == 2
     air = next(m for m in out["byMode"] if m["cls"] == "空运")
     assert air["total"] == 3
+
+
+# ---------------------------------------------------------------------------
+# ⑤ 货件审批时间(audit)列（2026-12-10）：只对照展示，不进判定
+# ---------------------------------------------------------------------------
+def test_audit_cell_format():
+    """audit 时间保留到分 + 经办人；缺时间写 —；无经办人只给时间。"""
+    f = svc_inflight._audit_cell
+    assert f(datetime(2026, 12, 1, 10, 58), "李晓影") == "2026-12-01 10:58 李晓影"
+    assert f(datetime(2026, 11, 2, 15, 25), "林惠欢") == "2026-11-02 15:25 林惠欢"
+    assert f(None, "李晓影") == "—"
+    assert f(datetime(2026, 12, 1, 10, 58), "") == "2026-12-01 10:58"
+
+
+def test_shipment_tracking_passes_audit():
+    """_shipment_tracking_rows 透传 audit 时间/经办人（已格式化为展示串）。"""
+    ship = _dt(TODAY - timedelta(days=40))
+    rows = svc_inflight._shipment_tracking_rows("G600", "M", [
+        {**_ship("80666909", hub="美客多墨西哥", ship=ship, arr=_dt(TODAY - timedelta(days=10))),
+         "shipAudit": datetime(2026, 11, 2, 15, 25), "shipAuditOp": "林惠欢",
+         "arrAudit": datetime(2026, 12, 1, 10, 58), "arrAuditOp": "李晓影"},
+    ], TODAY)
+    assert rows[0]["shipAudit"] == "2026-11-02 15:25 林惠欢"
+    assert rows[0]["arrAudit"] == "2026-12-01 10:58 李晓影"
+
+
+def test_daily_report_audit_columns():
+    """日报货件运输表末尾两列 = 发货/到货审批(audit)，灰字对照不进判定。"""
+    import io
+    from app import reporting
+    rows = [{
+        "sku": "G600", "model": "M", "trk": "80666909", "hub": "美客多墨西哥",
+        "mode": "空运", "ship": "2026-10-31", "arr": "2026-11-30",
+        "elapsed": 30, "target": 15, "state": "已到货", "track": "已归档",
+        "archived": True, "shipAudit": "2026-11-02 15:25 林惠欢",
+        "arrAudit": "2026-12-01 10:58 李晓影",
+    }]
+    blob = reporting.daily_report(
+        category="手机膜", computed_at="x", date_str="d",
+        items=[], alerts={"todayNewOverdue": [], "ongoingOverdue": [], "warnings": []},
+        gantts=[], shipments=rows)
+    from openpyxl import load_workbook
+    ws = load_workbook(io.BytesIO(blob))["货件运输"]
+    assert ws.cell(row=3, column=12).value == "发货审批(audit)"
+    assert ws.cell(row=3, column=13).value == "到货审批(audit)"
+    assert ws.cell(row=4, column=12).value == "2026-11-02 15:25 林惠欢"
+    assert ws.cell(row=4, column=13).value == "2026-12-01 10:58 李晓影"
