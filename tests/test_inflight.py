@@ -15,7 +15,7 @@
 import io
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -828,3 +828,65 @@ def test_gantt_label_columns_have_dates():
     # 日历轴首格在 K 列（日期数字），且冻结在 K3
     assert isinstance(ws.cell(row=5, column=G_CAL0).value, int)
     assert ws.freeze_panes == "K3"
+
+
+# ---------------------------------------------------------------------------
+# 预估完成：历史 P90 口径（2026-12-10）
+# ---------------------------------------------------------------------------
+def _eta_segs():
+    """两段串行：未开始 10 天 + 进行中(已 2 天 / 目标 5 天)。"""
+    return [{"seg": "取数→签样", "from": "取数", "to": "签样",
+             "state": svc.ST_PENDING, "target": 10, "elapsed": 0},
+            {"seg": "签样→寄送", "from": "签样", "to": "寄送",
+             "state": svc.ST_RUNNING, "target": 5, "elapsed": 2}]
+
+
+def test_eta_without_stats_keeps_target_basis():
+    """不传 segStats → 完全保持旧口径（目标天），老调用方不受影响。"""
+    got = svc.estimate_finish_date(_eta_segs(), today=TODAY)
+    assert got == (TODAY + timedelta(days=10 + (5 - 2))).isoformat()
+
+
+def test_eta_uses_historical_p90_and_subtracts_elapsed():
+    """历史 P90 优先；进行中扣掉已过天数，串行段累加。"""
+    stats = {"取数→签样": {"sampleCount": 132, "p90Actual": 22},
+             "签样→寄送": {"sampleCount": 125, "p90Actual": 34}}
+    got = svc.estimate_finish_date(_eta_segs(), today=TODAY, seg_stats=stats)
+    assert got == (TODAY + timedelta(days=22 + (34 - 2))).isoformat()
+
+
+def test_eta_p90_falls_back_on_small_sample_or_negative():
+    """样本 <3 或 P90 为负（补录倒挂）→ 回退目标天，不推过去日期。"""
+    stats = {"取数→签样": {"sampleCount": 2, "p90Actual": 50},
+             "签样→寄送": {"sampleCount": 125, "p90Actual": -3}}
+    got = svc.estimate_finish_date(_eta_segs(), today=TODAY, seg_stats=stats)
+    assert got == (TODAY + timedelta(days=10 + (5 - 2))).isoformat()
+
+
+def test_daily_report_adds_segment_duration_sheet():
+    """segStats 非空 → 末尾追加「环节耗时统计」，P90 原样展示、预估取值同口径。"""
+    from openpyxl import load_workbook
+
+    stats = [
+        {"seg": "取数→签样", "dept": "产品", "sampleCount": 132,
+         "avgActual": 15.14, "medianActual": 12.0, "p90Actual": 22.0,
+         "maxActual": 90.0, "target": 12, "overCount": 62,
+         "onTimeRate": 53.0, "avgOverDays": 8.2, "maxOverDays": 78.0},
+        {"seg": "签样→寄送", "dept": "产品", "sampleCount": 2,
+         "avgActual": 99.0, "medianActual": 99.0, "p90Actual": 70.0,
+         "maxActual": 99.0, "target": 5, "overCount": 2,
+         "onTimeRate": 0.0, "avgOverDays": 5.0, "maxOverDays": 5.0},
+    ]
+    wb = load_workbook(io.BytesIO(_daily_xlsx(
+        category="手机膜", computed_at="x", date_str="d",
+        items=[], alerts={"todayNewOverdue": [], "ongoingOverdue": [],
+                          "warnings": []}, gantts=[], seg_stats=stats)))
+    assert wb.sheetnames[-1] == "环节耗时统计"
+    ws = wb["环节耗时统计"]
+    assert [ws.cell(row=4, column=c).value for c in (3, 4, 5, 6)] == [
+        "样本数", "平均(天)", "中位数(天)", "P90(天)"]
+    assert ws.cell(row=5, column=13).value == 22      # 有效样本 → 历史 P90
+    assert ws.cell(row=5, column=14).value == "历史P90"
+    assert ws.cell(row=6, column=6).value == 70       # 原始 P90 照实展示
+    assert ws.cell(row=6, column=13).value == 5       # 小样本 → 回退目标天
+    assert ws.cell(row=6, column=14).value == "目标天"

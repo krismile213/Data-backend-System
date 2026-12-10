@@ -244,16 +244,43 @@ def _seg_public(row, st):
     }
 
 
-def estimate_finish_date(segs_out, today=None):
+# 预估完成的历史耗时口径（2026-12-10 用户追加）：复盘 segStats 已算好
+# 平均/中位数/P90，本列直接取 **P90**（历史 90% 分位，保守但可被业务解释），
+# 样本不足或值为负时回退目标天。改这里 = 全局生效，别在别处写死 90。
+ETA_STAT_FIELD = "p90Actual"
+ETA_MIN_SAMPLES = 3
+
+
+def _eta_basis(x, seg_stats=None):
+    """单段耗时基准（天）与来源：历史 P90 优先，回退目标天。
+
+    seg_stats 是复盘 segStats 按环节名做的索引（compute_inflight 传入）。
+    壳品类存在 -32 天的脏段：负值/小样本直接剔除，不拿去推未来日期。
+    """
+    st = (seg_stats or {}).get(x.get("seg")) or {}
+    n = st.get("sampleCount") or 0
+    v = st.get(ETA_STAT_FIELD)
+    if n >= ETA_MIN_SAMPLES and isinstance(v, (int, float)):
+        v = float(v)
+        if v >= 0:
+            return v, "历史P90"
+    t = x.get("target")
+    if t is None:
+        return 0.0, "无目标"
+    return max(0.0, float(t)), "目标天"
+
+
+def estimate_finish_date(segs_out, today=None, seg_stats=None):
     """全链路关键路径预估完成日（2026-12-10 用户口径）。
 
-    口径：剩余未完成的流程段按各自目标天估算，并行段在汇合节点取最晚、
+    口径：剩余未完成的流程段按各自**历史 P90 耗时**估算（数据来自复盘
+    segStats，单一真源；样本不足/负值回退目标天），并行段在汇合节点取最晚、
     串行段累加；已完成段用真实终点 t1 作为前置完成时刻。
     结果 = 从 today 出发走完关键路径的日期，返回 'YYYY-MM-DD'；
     无可推算段（或只剩无目标段）返回 None。
 
-    ⚠️ 只按**目标天**做计划值推算，不是按历史实际速度外推 —— 表里已有的
-    「距超时」是考核线，本列回答「照目标走大概哪天全跑完」，两者不互相替代。
+    ⚠️ 「距超时」是考核线（目标天），本列是**按历史实际速度**外推的计划完成日，
+    两者不互相替代；历史 P90 只在样本 >= ETA_MIN_SAMPLES 且非负时采用。
     """
     from datetime import timedelta
     today = today or date.today()
@@ -284,15 +311,12 @@ def estimate_finish_date(segs_out, today=None):
                 # 已完成：真实终点（缺则按今天，不倒推）
                 fin = _parse(x.get("t1")) or today
             else:
-                target = x.get("target")
-                if target is None:
-                    # 未设目标段（免检金牌）：不给假日期，按 0 天顺延
-                    rem = 0.0
-                elif x.get("state") == ST_PENDING:
-                    rem = float(target)
+                basis, _src = _eta_basis(x, seg_stats)
+                if x.get("state") == ST_PENDING:
+                    rem = basis
                 else:
                     elapsed = x.get("elapsed") or 0
-                    rem = max(0.0, float(target) - float(elapsed))
+                    rem = max(0.0, basis - float(elapsed))
                 start = max(today, node_fin.get(frm, today))
                 fin = start + timedelta(days=rem)
             if to not in node_fin or fin > node_fin[to]:
@@ -564,6 +588,11 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
     ratio = float((rules.get("inflight_warn_ratio") or 0.85))
     review_data = get_review_data(rs.key)          # 复用复盘缓存（会触发 kpi 补拍）
     details = review_data["skuDetails"]
+    # 历史耗时（2026-12-10）：直接复用复盘算好的 segStats，不在事中侧重算 ——
+    # 平均/中位数/P90 的唯一真源在 review.compute()；这里只按环节名建索引供 ETA 用。
+    seg_stats = review_data.get("segStats") or []
+    eta_stats = {s.get("seg"): s for s in seg_stats
+                 if isinstance(s, dict) and s.get("seg")}
     by_sku = _load_all(rs.key)
     today = date.today()
     holds, aliases = exemption.load_registries()
@@ -875,7 +904,8 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
             "launchDate": p1_launch,
             # 预估完成日（2026-12-10）：全链路关键路径，剩余段按目标天推算；
             # 并行取最大、串行累加，生成日 + 剩余天数。与「距超时」互补不互替。
-            "etaDate": estimate_finish_date(segs_out, today=today),
+            "etaDate": estimate_finish_date(segs_out, today=today,
+                                            seg_stats=eta_stats),
         })
         inflight_details[sku] = _build_detail(
             sku, info, detail=detail, segs_out=segs_out, nodes_iso=nodes_iso,
@@ -909,6 +939,9 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
         "warnSkuCount": sum(1 for x in items if x["warnSegs"]),
         "multiRoundCount": sum(1 for x in items if x["multiRound"]),
         "items": items,
+        # 复盘 segStats（2026-12-10）：日报「环节耗时统计」sheet 与 ETA 共用同一份
+        # 历史耗时数据，避免报告里写的基准和实际推算用的不是一套数。
+        "segStats": seg_stats,
         "skuDetails": inflight_details,
         "exemptCount": len(exempted),
         "exempted": exempted,
@@ -1519,6 +1552,8 @@ def generate_daily_report(category=None, date_str=None):
     货件运输 sheet（2026-10-15 / 2026-11-01 改）：在研 SKU 的真货件逐票（货件号/
     发往地区/已运输天数），**全量保留**（到货 5 天只降级状态文案，不删行）；
     无货件时不产生空页。
+    环节耗时统计 sheet（2026-12-10）：复盘 segStats 的历史耗时（样本/平均/
+    中位数/P90/达标率等），并写出「预估完成」用的取值与来源；无统计不产生空页。
     """
     from .reporting import daily_report as _daily_xlsx
     from .sku_note import read_notes
@@ -1568,7 +1603,8 @@ def generate_daily_report(category=None, date_str=None):
         provisional=rs.provisional, targets_source=rs.targets_source,
         exempts=exempts, notes=notes, shipments=shipments,
         digested=data.get("digestedOverdue") or None,
-        sample_cycles=sample_cycles)
+        sample_cycles=sample_cycles,
+        seg_stats=data.get("segStats") or None)
     # 撞锁改名约定见 _write_report_bytes：正式名优先，Excel/WPS 占用时落
     # 真名_HHMMSS 后缀。auto_pipeline 的 _with_lock_retry 仍会先等 60s×5——
     # 那是给「瞬时锁」（~$ 刚生成即消失）的机会；用户长期开着日报属于常态，
@@ -1603,9 +1639,10 @@ def generate_daily_report(category=None, date_str=None):
         _save_report_index(entries)
     cleanup_expired_reports()
     # sheets = 总表/超期/久悬单/预警/甘特/上报/已消化/绩效/按责任人·催办（9）
-    #          + 货件运输（有货件时）+ 豁免备查（有豁免时）
+    #          + 货件运输（有货件时）+ 豁免备查（有豁免时）+ 环节耗时统计（有 segStats 时）
     return {"path": str(path),
-            "sheets": 9 + (1 if shipments else 0) + (1 if exempts else 0),
+            "sheets": (9 + (1 if shipments else 0) + (1 if exempts else 0)
+                       + (1 if data.get("segStats") else 0)),
             "date": today,
             "skuCount": entry["skuCount"], "overdueCount": entry["overdueCount"],
             "warnCount": entry["warnCount"],

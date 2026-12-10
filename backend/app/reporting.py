@@ -613,7 +613,8 @@ def route_limits(ruleset=None):
 # ---------------------------------------------------------------------------
 def daily_report(*, category, computed_at, date_str, items, alerts,
                  gantts=None, provisional=False, targets_source="", exempts=None,
-                 notes=None, shipments=None, digested=None, sample_cycles=None):
+                 notes=None, shipments=None, digested=None, sample_cycles=None,
+                 seg_stats=None):
     """生成事中日报 xlsx（bytes）。
 
     items    ：inflight overview 的在研 SKU 行（staySeg=当前停留环节，
@@ -646,6 +647,12 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
                合格线 = seg_rules.SAMPLE_CYCLE["limit"]（15 = 5 + 10），严格小于。
                不传 → 不产生这 4 列时表宽保持 15 列（行为与本功能上线前一致）。
                ⚠️ 甘特图 sheet 不动 —— 样机流转只做指标，不改时间轴画法。
+    seg_stats ：get_review_data()["segStats"]（复盘 compute 算好的历史耗时，
+               字段 sampleCount/avgActual/medianActual/p90Actual/target/…）。
+               非空时在末尾追加「环节耗时统计」sheet —— 平均/中位数/P90 等
+               原样展示，并用与 inflight_service._eta_basis 同一口径写出
+               「预估取值/取值来源」，让「预估完成」列能追溯到基准；
+               缺省 → 不产生空页，行为与本功能上线前一致。
     """
     wb = Workbook()
     dir_label = {"loss": "亏损", "gain": "增益", "none": "无"}
@@ -1342,6 +1349,68 @@ def daily_report(*, category, computed_at, date_str, items, alerts,
             r += 1
         if r == 4:
             _put(ws7, 4, 1, "（无豁免 SKU）")
+
+    # ---- Sheet 环节耗时统计（2026-12-10：历史实测，给「预估完成」提供依据）----
+    # 真源 = 复盘 compute() 的 segStats（inflight 侧不重算，避免报告与推算两套数）。
+    # 平均/中位数/P90 原样照抄；负值段（补录倒挂）也照实展示，但不拿去推未来日期。
+    # 预估取值/来源直接调 inflight_service._eta_basis —— 与 ETA 列同一实现。
+    if seg_stats:
+        from .inflight_service import ETA_MIN_SAMPLES, _eta_basis
+
+        ws_st = wb.create_sheet("环节耗时统计")
+        ws_st["A1"] = ("环节耗时统计 · 历史实测（复盘 segStats）——"
+                       "「预估完成」按 P90 推算，样本不足或负值回退目标天")
+        ws_st["A1"].font = TITLE_FONT
+        ws_st["A2"] = (
+            f"数据源：复盘当前批次的全部考核段（有实际起终时间的样本）；"
+            f"取值规则：样本 ≥{ETA_MIN_SAMPLES} 且 P90 ≥0 → 用 P90，否则用目标天。"
+            "平均/中位数只作参考，不进预估；负数段（补录倒挂）照实展示但不用于推未来日期。")
+        ws_st["A2"].font = Font(size=9, color="616161")
+        ws_st.merge_cells(start_row=2, start_column=1, end_row=2, end_column=14)
+        _head_row(ws_st, 4, ["部门", "环节", "样本数", "平均(天)", "中位数(天)",
+                             "P90(天)", "最大(天)", "目标(天)", "超期数",
+                             "达标率(%)", "平均超期(天)", "最大超期(天)",
+                             "预估取值(天)", "取值来源"],
+                  widths=[10, 24, 9, 11, 12, 10, 10, 10, 9, 11, 12, 12, 13, 11])
+        ws_st.freeze_panes = "A5"
+        _st_map = {s.get("seg"): s for s in (seg_stats or [])
+                   if isinstance(s, dict) and s.get("seg")}
+        _st_rows = (seg_stats if isinstance(seg_stats, (list, tuple))
+                    else list(seg_stats.values()))
+        r = 5
+        for s in _st_rows:
+            if not isinstance(s, dict):
+                continue
+            _basis, _src = _eta_basis(
+                {"seg": s.get("seg"), "target": s.get("target")}, _st_map)
+            _vals = [s.get("dept") or "—", s.get("seg") or "—",
+                     s.get("sampleCount", 0), s.get("avgActual", 0),
+                     s.get("medianActual", 0), s.get("p90Actual", 0),
+                     s.get("maxActual", 0), s.get("target", 0),
+                     s.get("overCount", 0), s.get("onTimeRate", 0),
+                     s.get("avgOverDays", 0), s.get("maxOverDays", 0),
+                     round(_basis, 2), _src]
+            for _c, _v in enumerate(_vals, start=1):
+                _put(ws_st, r, _c, _v,
+                     fill=(PatternFill("solid",
+                                       fgColor=DEPT_COLOR.get(_vals[0], "FFFFFF"))
+                           if _c == 1 else None),
+                     align=(None if _c == 2 else Alignment(horizontal="center")))
+            # 达标率过低红字、P90 超目标橙字：统计表也要能一眼看出该治哪一段
+            _rate = s.get("onTimeRate")
+            if isinstance(_rate, (int, float)) and _rate < 60:
+                ws_st.cell(row=r, column=10).font = Font(
+                    size=10, bold=True, color="C62828")
+            _p90, _target = s.get("p90Actual"), s.get("target")
+            if (isinstance(_p90, (int, float)) and isinstance(_target, (int, float))
+                    and _p90 > _target):
+                ws_st.cell(row=r, column=6).font = Font(
+                    size=10, bold=True, color="EF6C00")
+            ws_st.cell(row=r, column=13).font = Font(
+                size=10, bold=True, color="1565C0")
+            r += 1
+        if r == 5:
+            _put(ws_st, 5, 1, "（无环节统计数据）")
 
     buf = io.BytesIO()
     wb.save(buf)
