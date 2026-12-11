@@ -32,10 +32,11 @@ inflight_service.py — 事中引擎（P0-4 数据面 / P0-7 清单 / P1-1 进�
     已换号旧号、末端终止（前面 Part 已结束、末尾 Part 全终止）的 SKU
     全部混进「在研 SKU 状态总表」——终止的单据也在被追踪。
     豁免 SKU 移出追踪后不吞数据：items 之外单列 exempted 备查（日报出「豁免备查」sheet）。
-  · emag「有发货才标记」（2026-10-15，**仅事中日报口径**）：Part5 审批中的 emag
-    记录（无货件号）不生成「·未发货」占位段、不进在研卡点 —— 审批未完结前「未发货」
-    是既定状态而非卡点；该渠道真发货后按正常货件追踪。网页在研清单/复盘不受影响
-    （compute_inflight / get_inflight_data 的 mute_emag_noship 开关，日报侧传 True）。
+  · emag「有发货才标记 → 只画不判」（2026-10-15 定 / 2026-12-11 改，**仅事中日报口径**）：
+    Part5 审批中的 emag 记录（无货件号）的「·未发货」占位段**保留供甘特图显示**
+    （judge 中性「—未发货(emag不催)」），但打 mutedNoship 跳过状态机 —— 不算
+    卡点/超期/预警/催办，审批未完结前「未发货」是既定状态而非卡点；真发货后
+    由正常运输段接手。网页在研清单/复盘不受影响（mute_emag_noship 开关，日报侧 True）。
   · 货件运输（2026-10-15 / 2026-11-01 改）：日报「货件运输」sheet 逐票列在研 SKU
     的真货件（货件号/发往地区/已运输天数）；**全量保留**，到货 5 天只决定状态文案
     （留观N/5天 → 已归档(到货N天)），不删行 —— 与后台货件运输看板同口径
@@ -130,14 +131,23 @@ def seg_state(row, today=None, ratio=0.85, force_open=False):
             "warnLine": warn_line, "over": None}
 
 
-def _drop_muted_noship(seg_rows):
-    """剔除 emag「·未发货」占位段（2026-10-15 用户口径：有发货才标记）。
+def _mark_muted_noship(seg_rows):
+    """标记 emag「·未发货」占位段为「只画不判」（2026-12-11 用户口径）。
+
+    与旧 `_drop_muted_noship`（2026-10-15 直接剔除）的区别：段行**保留**进
+    segs_out，甘特图/详情能看见该渠道在等发货；但不进 state_rows —— 不参与
+    卡点/超期/预警/催办判定。judge 中性化在状态机里做（见 mutedNoship 分支）。
 
     只认段行上的 `noShip` 标记 + seg 名（`{hub}·未发货`），非占位段一律不动；
     仅 emag（MUTE_NOSHIP_HUB_KEYWORD），其它渠道未发货仍是卡点（G597 回归锁）。
     """
-    return [r for r in seg_rows
-            if not (r.get("noShip") and is_muted_noship_segment(r.get("seg")))]
+    out = []
+    for r in seg_rows:
+        if r.get("noShip") and is_muted_noship_segment(r.get("seg")):
+            out.append({**r, "mutedNoship": True})
+        else:
+            out.append(r)
+    return out
 
 
 def _shipment_sort_key(r):
@@ -757,10 +767,12 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
                 seg_rows, nodes_iso = [], {}
                 multi_round, root_cause, part_stat = {}, None, {}
 
-        # emag「有发货才标记」（2026-10-15，仅日报口径）：剔除该渠道「·未发货」
-        # 占位段后再进状态机 —— 审批中的 emag 不是卡点；真发货后由正常运输段接手。
+        # emag「有发货才标记」→「只画不判」（2026-12-11，仅日报口径）：该渠道
+        # 「·未发货」占位段**保留**（甘特图/详情能看见在等发货），但打 mutedNoship
+        # 标记，在状态机里跳过判定 —— 不算卡点/超期/预警/催办。真发货后由正常
+        # 运输段接手。网页/复盘口径（mute=False）不受影响，仍正常判定。
         if mute_emag_noship:
-            seg_rows = _drop_muted_noship(seg_rows)
+            seg_rows = _mark_muted_noship(seg_rows)
 
         # ---- 段状态机 + 汇总 ----
         segs_out, warn_list, over_list, state_rows = [], [], [], []
@@ -773,6 +785,15 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
             force_open = (p6_missing and p3_running
                           and r.get("seg") == "采购→本地仓到货")
             st = seg_state(r, today=today, ratio=ratio, force_open=force_open)
+            if r.get("mutedNoship"):
+                # emag「只画不判」（2026-12-11）：保留进 segs_out 供甘特图显示，
+                # 但 judge 改为中性「—」（review 侧原是 ✗超时/⏳未发货）——
+                # 甘特图据此画灰条、超期列写「—」；不进 state_rows，不产生
+                # 卡点/超期/预警/催办，也不进 ETA（其 from/to 无真实终点）。
+                segs_out.append({**_seg_public(r, st),
+                                 "judge": "—未发货(emag不催)", "neutral": True,
+                                 "skipNote": "emag渠道有发货才标记·只画不判"})
+                continue
             if r.get("seg") in dep_muted:
                 # 流程依赖修正①③：被依赖/跳段规则摘除的段 —— 只展示不判定，
                 # 不进当前停留/超期/预警（skipNote 说明为什么这一段没有状态）。
@@ -837,8 +858,9 @@ def compute_inflight(category=None, *, mute_emag_noship=False):
         # ⚠️ 反向边界（必须守住）：只要还有任一段处在「未开始 / 进行中 / 预警 / 超期」——
         # 尤其是运输域「·未发货」占位段（Part5 已立项渠道但压根没发货）——就**不是**在售品，
         # 必须保留追踪（G597 那种"发货期限没过、都还没发货"的，绝不能丢开在研）。
-        # ⚠️ emag 例外（2026-10-15 用户口径，仅日报）：emag「·未发货」占位段已在上面
-        # _drop_muted_noship 剔除，不进 state_rows —— 该渠道"有发货才标记"。
+        # ⚠️ emag 例外（2026-10-15 口径 / 2026-12-11 改"只画不判"，仅日报）：
+        # emag「·未发货」占位段已在上面打 mutedNoship 并在状态机里跳过，不进
+        # state_rows —— 该渠道"有发货才标记"，段保留仅供甘特显示、不算卡点。
         shipments = build_shipments(parts_docs, rs)
         closure_info = classify_transport(shipments)
         closure = closure_info["closure"]

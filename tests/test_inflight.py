@@ -951,3 +951,42 @@ def test_daily_report_stats_sheet_shows_transport_rows():
     assert ws.cell(row=rows["运输·空运"], column=13).value == 72
     assert ws.cell(row=rows["运输·空运"], column=14).value == "历史P90"
     assert ws.cell(row=rows["英国·运输"], column=1).value == "4国"
+
+
+def test_emag_noship_marked_but_not_judged():
+    """emag「只画不判」（2026-12-11）：打标保留、judge 中性、不进 ETA。
+
+    _mark_muted_noship 只认 noShip + emag 段名；其它渠道未发货不标记（G597 仍判）。
+    打标段在 estimate_finish_date 里被 skipNote 剔除，不产生假完成日。
+    """
+    emag = {"seg": "emag罗马尼亚·未发货", "noShip": True}
+    other = {"seg": "亚马逊沙特·未发货", "noShip": True}
+    real = {"seg": "运输·空运(7票)", "noShip": False}
+    marked = svc._mark_muted_noship([emag, other, real])
+    assert marked[0].get("mutedNoship") is True       # emag 被打标
+    assert not marked[1].get("mutedNoship")           # 其它渠道不打标 → 仍是卡点
+    assert not marked[2].get("mutedNoship")           # 真货件段不动
+
+    # 中性 judge 段（模拟状态机输出）不进 ETA
+    segs = [
+        {"seg": "emag罗马尼亚·未发货", "from": "采购(Part2)", "to": "未发货(Part5)",
+         "state": svc.ST_RUNNING, "target": 22, "judge": "—未发货(emag不催)",
+         "skipNote": "emag渠道有发货才标记·只画不判"},
+        {"seg": "取数→签样", "from": "取数", "to": "签样",
+         "state": svc.ST_PENDING, "target": 10},
+    ]
+    got = svc.estimate_finish_date(segs, today=TODAY)
+    assert got == (TODAY + timedelta(days=10)).isoformat()  # 未被 emag 段拉长
+
+
+def test_muted_noship_skip_note_surfaces_in_public():
+    """状态机给 emag 段的对外结构带 skipNote + 中性 judge（只画不判的可见凭证）。"""
+    row = {"seg": "emag罗马尼亚·未发货", "dept": "后勤", "noShip": True}
+    st = svc.seg_state({**row, "t0": datetime(2026, 1, 1), "target": 22,
+                        "assessed": True}, today=TODAY)
+    pub = {**svc._seg_public(row, st),
+           "judge": "—未发货(emag不催)", "neutral": True,
+           "skipNote": "emag渠道有发货才标记·只画不判"}
+    assert pub["judge"].startswith("—")
+    assert pub["noShip"] is True
+    assert "只画不判" in pub["skipNote"]
